@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # EduPath-MS — Learning Analytics & Recommandations
 
 Plateforme en microservices pour analyser les trajectoires d'apprentissage et proposer automatiquement des recommandations pédagogiques personnalisées.
@@ -181,3 +182,6 @@ Projet développé par une équipe de 3 personnes.
 
 MIT
 
+=======
+# EduPath-MS-EMSI
+>>>>>>> 46b8c1fd1278039a19e8235fd1390251d0d8a30c
