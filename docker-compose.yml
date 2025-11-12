@@ -1,0 +1,199 @@
+version: '3.8'
+
+services:
+  # PostgreSQL - Base de données principale
+  postgres:
+    image: postgres:15-alpine
+    container_name: edupath-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: edupath
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MinIO - Stockage d'objets pour les ressources multimédias
+  minio:
+    image: minio/minio:latest
+    container_name: edupath-minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # MLflow - Tracking des modèles ML
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.9.2
+    container_name: edupath-mlflow
+    ports:
+      - "5000:5000"
+    environment:
+      - BACKEND_STORE_URI=postgresql://postgres:postgres@postgres:5432/mlflow
+      - DEFAULT_ARTIFACT_ROOT=/mlflow/artifacts
+    volumes:
+      - mlflow_artifacts:/mlflow/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri postgresql://postgres:postgres@postgres:5432/mlflow --default-artifact-root /mlflow/artifacts
+
+  # LMSConnector - Node.js
+  lms-connector:
+    build:
+      context: ./services/lms-connector
+      dockerfile: Dockerfile
+    container_name: edupath-lms-connector
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=production
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=edupath_lms
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./services/lms-connector/logs:/app/logs
+
+  # PrepaData - Python
+  prepa-data:
+    build:
+      context: ./services/prepa-data
+      dockerfile: Dockerfile
+    container_name: edupath-prepa-data
+    ports:
+      - "3002:3002"
+    environment:
+      - PORT=3002
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=edupath_prepa
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # StudentProfiler - Python
+  student-profiler:
+    build:
+      context: ./services/student-profiler
+      dockerfile: Dockerfile
+    container_name: edupath-student-profiler
+    ports:
+      - "3003:3003"
+    environment:
+      - PORT=3003
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=edupath_profiler
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # PathPredictor - Python
+  path-predictor:
+    build:
+      context: ./services/path-predictor
+      dockerfile: Dockerfile
+    container_name: edupath-path-predictor
+    ports:
+      - "3004:3004"
+    environment:
+      - PORT=3004
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=edupath_predictor
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - MODEL_PATH=/app/models/xgboost_model.json
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_started
+    volumes:
+      - path_predictor_models:/app/models
+
+  # RecoBuilder - Python
+  reco-builder:
+    build:
+      context: ./services/reco-builder
+      dockerfile: Dockerfile
+    container_name: edupath-reco-builder
+    ports:
+      - "3005:3005"
+    environment:
+      - PORT=3005
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=edupath_reco
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+      - MINIO_BUCKET=educational-resources
+      - FAISS_INDEX_PATH=/app/data/faiss_index.bin
+      - FAISS_IDS_PATH=/app/data/resource_ids.npy
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    volumes:
+      - reco_builder_data:/app/data
+
+  # StudentCoach - Python (Backend API)
+  student-coach:
+    build:
+      context: ./services/student-coach
+      dockerfile: Dockerfile
+    container_name: edupath-student-coach
+    ports:
+      - "3006:3006"
+    environment:
+      - PORT=3006
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=edupath_coach
+      - DB_USER=postgres
+      - DB_PASSWORD=postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+      reco-builder:
+        condition: service_started
+      path-predictor:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  minio_data:
+  mlflow_artifacts:
+  path_predictor_models:
+  reco_builder_data:
+
